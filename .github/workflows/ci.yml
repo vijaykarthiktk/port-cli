@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ── Format + Lint ──────────────────────────────────────────────────────
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+  # ── Tests (matrix) ────────────────────────────────────────────────────
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --verbose
+      - name: Unit tests
+        run: cargo test --bin port --verbose
+      - name: Integration tests
+        run: cargo test --test integration_test --verbose
+
+  # ── Check version bump ────────────────────────────────────────────────
+  check-version:
+    name: Check version bump
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    outputs:
+      is_release: ${{ steps.check-tag.outputs.is_release }}
+      tag_name: ${{ steps.check-tag.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check if tag exists
+        id: check-tag
+        run: |
+          VERSION=$(grep -m 1 '^version = ' Cargo.toml | cut -d '"' -f 2)
+          TAG="v$VERSION"
+          git fetch --tags
+          if ! git tag -l | grep -q "^$TAG$"; then
+            echo "New version detected: $TAG."
+            echo "is_release=true" >> "$GITHUB_OUTPUT"
+            echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
+          else
+            echo "Version tag $TAG already exists. Skipping release."
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # ── Call Release Workflow ─────────────────────────────────────────────
+  call-release:
+    name: Call Release Workflow
+    needs: [lint, test, check-version]
+    if: |
+      always() &&
+      needs.lint.result == 'success' &&
+      needs.test.result == 'success' &&
+      needs.check-version.result == 'success' &&
+      needs.check-version.outputs.is_release == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag_name: ${{ needs.check-version.outputs.tag_name }}
+    secrets: inherit

@@ -1,0 +1,15 @@
+# Rust compilation output
+/target/
+
+# IDE and Editor files
+.idea/
+.vscode/
+*.rs.bk
+*.iml
+
+# OS-specific files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

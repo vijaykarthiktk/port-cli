@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      tag_name:
+        required: true
+        type: string
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ── Create GitHub Release ─────────────────────────────────────────────
+  create-release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ inputs.tag_name }}" --title "${{ inputs.tag_name }}" --generate-notes
+
+  # ── Build & Upload Binaries ───────────────────────────────────────────
+  release:
+    name: Build & Upload Binary (${{ matrix.name }})
+    needs: create-release
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          # macOS arm64 (Apple Silicon)
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+            artifact: port
+            name: macos-arm64
+          # macOS x86_64
+          - target: x86_64-apple-darwin
+            runner: macos-latest
+            artifact: port
+            name: macos-x64
+          # Linux x86_64 (musl, statically linked)
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+            artifact: port
+            name: linux-x64
+          # Linux arm64
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-latest
+            artifact: port
+            name: linux-arm64
+          # Windows x86_64
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            artifact: port.exe
+            name: windows-x64
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install musl tools (Linux musl only)
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get install -y musl-tools
+
+      - name: Install cross (Linux arm64 only)
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: cargo install cross --git https://github.com/cross-rs/cross
+
+      - name: Build release binary (standard targets)
+        if: matrix.target != 'aarch64-unknown-linux-gnu'
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Build release binary (cross-compile arm64)
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: cross build --release --target ${{ matrix.target }}
+
+      - name: Archive binary
+        shell: bash
+        run: |
+          BINARY="target/${{ matrix.target }}/release/${{ matrix.artifact }}"
+          ARCHIVE="port-${{ matrix.name }}"
+          mkdir -p dist
+          cp "$BINARY" "dist/${{ matrix.artifact }}"
+          cd dist
+          if [[ "${{ matrix.artifact }}" == *.exe ]]; then
+            7z a "../$ARCHIVE.zip" "${{ matrix.artifact }}"
+          else
+            tar czf "../$ARCHIVE.tar.gz" "${{ matrix.artifact }}"
+          fi
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ inputs.tag_name }}
+          files: |
+            *.tar.gz
+            *.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
