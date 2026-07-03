@@ -38,26 +38,31 @@ jobs:
             runner: macos-latest
             artifact: port
             name: macos-arm64
+            format: tar.gz
           # macOS x86_64
           - target: x86_64-apple-darwin
             runner: macos-latest
             artifact: port
             name: macos-x64
+            format: tar.gz
           # Linux x86_64 (musl, statically linked)
           - target: x86_64-unknown-linux-musl
             runner: ubuntu-latest
             artifact: port
             name: linux-x64
+            format: tar.gz
           # Linux arm64
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-latest
             artifact: port
             name: linux-arm64
+            format: tar.gz
           # Windows x86_64
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
             artifact: port.exe
             name: windows-x64
+            format: zip
 
     steps:
       - uses: actions/checkout@v4
@@ -90,18 +95,16 @@ jobs:
           mkdir -p dist
           cp "$BINARY" "dist/${{ matrix.artifact }}"
           cd dist
-          if [[ "${{ matrix.artifact }}" == *.exe ]]; then
+          if [ "${{ matrix.format }}" = "zip" ]; then
             7z a "../$ARCHIVE.zip" "${{ matrix.artifact }}"
           else
             tar czf "../$ARCHIVE.tar.gz" "${{ matrix.artifact }}"
           fi
 
       - name: Upload to GitHub Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag_name }}
-          files: |
-            *.tar.gz
-            *.zip
+          files: port-${{ matrix.name }}.${{ matrix.format }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
